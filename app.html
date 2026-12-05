@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="light">
+<meta name="theme-color" content="#F7F3EC">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Vert Plan">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="manifest" href="manifest.json">
 <style>[hidden]{display:none!important}</style>
 <title>Vert Plan</title>
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -241,7 +249,7 @@ var AREAS=['Knee','Ankle','Back','Hip','Shoulder','Other'];
 
 /* ---------- state ---------- */
 var S;
-function def(){return {profile:null,reach:null,lifts:{},sched:['off','off','off','off','off','off','off'],start:null,done:{},checks:[],pain:[],tests:[],hold:{},recheck:{},poll:{},clips:0};}
+function def(){return {profile:null,reach:null,lifts:{},sched:['off','off','off','off','off','off','off'],start:null,done:{},checks:[],pain:[],tests:[],hold:{},recheck:{},poll:{},clips:0,moves:{}};}
 function load(){try{var r=localStorage.getItem(KEY);if(r){var o=JSON.parse(r);return Object.assign(def(),o);}}catch(e){}return def();}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}}
 S=load();
@@ -325,6 +333,7 @@ function lockSheet(){
 var LOCKS={
  exercise:{t:'This form check is on the full plan',b:'The free plan includes deadlift and squat form checks, once a week each. Approach jump and the other checks unlock with the full plan.'},
  week:{t:'You used this week\'s free check',b:'The free plan gets one check a week for the squat and one for the deadlift. It resets on Monday. The full plan has no limit.'},
+ move:{t:'You used your free move this week',b:'The free plan includes 1 day move a week. It resets on Monday. The full plan lets you move any day, any time, and see which days work best.'},
  sched:{t:'Plan updates are on the full plan',b:'Your free plan repeats week 1 and keeps your safety rules: pain check-ins and the 2 day game buffer. The full plan re-builds around changes to your practice and game days and adjusts week to week.'}
 };
 function accountCard(){
@@ -405,9 +414,22 @@ function buildWeek(sched,week){
  }
  var js=np*2;for(var d3=0;d3<7;d3++){if(t[d3]==='jump'||t[d3]==='jl')js++;}
  var level=pts<5.5?'Light':(pts<=8?'Moderate':'High');
+ var mv=(S.moves&&S.moves[week])||[];
+ for(var q=0;q<mv.length;q++){var tmp=t[mv[q][0]];t[mv[q][0]]=t[mv[q][1]];t[mv[q][1]]=tmp;}
  return {t:t,notes:notes,pts:pts,level:level,jumps:js,np:np};
 }
-var TEST_SUNDAY_JUMP=true; // TEMPORARY for testing: Sunday is always a hard jump day. Set to false to remove.
+function moveTag(w,from,to){
+ var sd=S.sched,t=buildWeek(sd,w).t,k=t[from],m=function(d){return ((d%7)+7)%7;};
+ if(from===to)return null;
+ if(sd[to]==='game')return null;
+ var hard=(k==='heavy'||k==='jump'||k==='jl');
+ if(hard&&(sd[m(to+1)]==='game'||sd[m(to+2)]==='game'))return 'No';
+ var near=function(d){var x=t[m(d)];return x==='heavy'||x==='jump'||x==='jl';};
+ if(hard&&(near(to-1)||near(to+1)))return 'OK';
+ if(hard&&sd[to]==='prac')return 'OK';
+ return 'Best';
+}
+var TEST_SUNDAY_JUMP=false; // TEMPORARY for testing: Sunday is always a hard jump day. Set to false to remove.
 var JUMP_TYPES=['jt','j2','jf'];
 function jumpType(w,dow,week){
  var hard=[];for(var i=0;i<7;i++){if(w.t[i]==='jump')hard.push(i);}
@@ -469,6 +491,22 @@ function planBanner(){
  if(pn==='free')return '<div class="card dash small" style="color:var(--ink)"><b>Free plan.</b> Your plan repeats week 1. Pain check-ins and game buffers stay on. The full plan re-builds the week around your schedule.</div>';
  return '';
 }
+function moveUI(w,i){
+ var fm=full()||S.freeMove!==weekKey();
+ var out='<button type="button" class="btn ghost" style="margin-top:10px" data-act="moveopen" data-i="'+i+'">'+(full()?'Move this day':(fm?'Move this day (1 free this week)':'Move this day (full plan)'))+'</button>';
+ if(fm&&ui.moveDay===w+':'+i){
+  out='<div class="small" style="margin-top:10px"><b>Move to which day?</b></div><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">';
+  for(var d=0;d<7;d++){if(d===i)continue;var g=moveTag(w,i,d);
+   if(g===null){out+='<span class="chip" style="opacity:.4">'+DAYS[d]+' · game</span>';}
+   else if(g==='No'){out+='<span class="chip" style="opacity:.4">'+DAYS[d]+' · too close to game</span>';}
+   else{out+='<button type="button" class="chip tap" data-act="moveto" data-i="'+i+'" data-to="'+d+'">'+DAYS[d]+' · '+g+'</button>';}
+  }
+  out+='</div>';
+ }
+ var has=S.moves&&S.moves[w]&&S.moves[w].length;
+ if(has&&(full()||S.freeMove))out+='<button type="button" class="btn ghost" style="margin-top:8px" data-act="movereset">Undo my moves this week</button>';
+ return out;
+}
 function viewPlan(){
  var cw=planWeek(),w=full()?(ui.week||cw):1,isC=(w===cw);
  var bw=buildWeek(S.sched,w),today=new Date().getDay();
@@ -476,7 +514,7 @@ function viewPlan(){
   var k=kindFor(i,w,isC),sd=S.sched[i],cls='row'+(isC&&i===today?' today':'');
   if(sd==='game')return '<div class="'+cls+' game"><div class="d">'+dn+'</div><div class="t"><b>Game</b></div></div>';
   if(k){var m=SESS[k],ok=(ui.openDay===w+':'+i),dd='';
-   if(ok){dd='<div class="dd"><ul>'+sessEx(k,i,w).filter(function(x){return x!=='prep';}).map(function(x){return '<li><b>'+esc(EX[x].name)+'</b><span>'+esc(exText(x,w))+'</span></li>';}).join('')+'</ul><div class="small">Plus a 7 minute warm-up.</div></div>';}
+   if(ok){dd='<div class="dd"><ul>'+sessEx(k,i,w).filter(function(x){return x!=='prep';}).map(function(x){return '<li><b>'+esc(EX[x].name)+'</b><span>'+esc(exText(x,w))+'</span></li>';}).join('')+'</ul><div class="small">Plus a 7 minute warm-up.</div>'+moveUI(w,i)+'</div>';}
    return '<button type="button" class="'+cls+' tap'+(ok?' open':'')+'" data-act="openday" data-i="'+i+'" aria-expanded="'+ok+'"><span class="d">'+dn+'</span><span class="t"><b>'+esc(m.title)+'</b><span>'+m.min+' min'+(sd==='prac'?' · plus practice':'')+(m.sub?' · '+esc(m.sub):'')+(isC&&i===today?' · today':'')+'</span></span><span class="tag">'+m.tag+' '+(ok?'▴':'▾')+'</span></button>'+dd;}
   if(sd==='prac')return '<div class="'+cls+' prac"><div class="d">'+dn+'</div><div class="t"><b>Practice</b><span>From your schedule</span></div></div>';
   return '<div class="'+cls+' mute"><div class="d">'+dn+'</div><div class="t"><b>Rest</b></div></div>';
@@ -490,6 +528,7 @@ function viewPlan(){
  planBanner()+(full()?'<div class="tabs" role="group" aria-label="Week">'+[1,2,3,4].map(function(n){return '<button type="button" data-act="week" data-v="'+n+'" aria-pressed="'+(n===w)+'">Week '+n+'</button>';}).join('')+'</div>':'')+
  (full()&&planDone()?'<div class="notice">You finished the 4 weeks. Retest your vertical on the Progress tab.</div>':'')+
  '<div class="stack" style="gap:6px">'+rows+'</div>'+
+ (full()?'':'<div class="card"><div class="lbl">Week 2 preview</div><div style="filter:blur(4px);user-select:none;margin-top:8px" aria-hidden="true"><b>Box squat</b><div class="small">4 sets of 5, heavier than week 1</div><b>Deadlift</b><div class="small">3 sets of 5, heavier than week 1</div></div><div class="small" style="margin-top:10px;color:var(--ink)">Week 2 adds heavier lifts. Weeks 3 and 4 add your first jumps, timed around your games. This is on the full plan.</div><button type="button" class="btn" style="margin-top:10px" data-act="upgrade">See the full plan</button></div>')+
  '<div class="card"><div class="right"><b style="font-size:19px">This week\'s load</b><b style="font-size:19px;color:var(--brand)">'+bw.level+'</b></div>'+bar+'<div style="margin-top:8px;font-size:17px;font-weight:600">'+(w<=2?'Lifting only. No jumping.':bw.jumps+' jump sessions')+'</div>'+(bw.level==='High'?'<div class="small" style="margin-top:6px;font-size:15px">Busy week. Hard jumps swapped for light ones.</div>':'')+'</div>'+
  '<div class="card dash small" style="color:var(--ink)">'+note+'</div>'+
  (ui.editDays?'<div class="card">'+dayGrid(S.sched)+'<div style="margin-top:10px"><button type="button" class="btn" data-act="savedays">Save days</button></div></div>':'<button type="button" class="btn ghost" data-act="editdays">Edit game and practice days</button>')+
@@ -1221,10 +1260,13 @@ document.addEventListener('click',function(ev){
    var kk2=ymd(new Date());if(!ui.todayEx||ui.todayEx.key!==kk2)ui.todayEx={key:kk2,list:[]};if(ui.todayEx.list.indexOf(wk.id)<0)ui.todayEx.list.push(wk.id);
    ui.wk=null;ui.wkHidden=false;ui.tab='today';render();window.scrollTo(0,0);return;}
  }
+ if(a==='moveopen'){if(!full()&&S.freeMove===weekKey()){ui.lock=LOCKS.move;render();return;}var kw=full()?(ui.week||planWeek()):1;ui.moveDay=(ui.moveDay===kw+':'+i?null:kw+':'+i);render();return;}
+ if(a==='moveto'){var fr=!full();if(fr&&S.freeMove===weekKey()){ui.lock=LOCKS.move;render();return;}var kw2=fr?1:(ui.week||planWeek()),to=parseInt(b.getAttribute('data-to'),10);S.moves=S.moves||{};S.moves[kw2]=fr?[[i,to]]:(S.moves[kw2]||[]).concat([[i,to]]);if(fr)S.freeMove=weekKey();ui.moveDay=null;ui.openDay=null;save();ui.notice='Moved to '+FULL[to]+'.';render();return;}
+ if(a==='movereset'){var kw3=full()?(ui.week||planWeek()):1;if(S.moves)S.moves[kw3]=[];ui.moveDay=null;save();ui.notice='Moves undone for this week.';render();return;}
  if(a==='openday'){var kk=full()?(ui.week||planWeek()):1,key2=kk+':'+i;ui.openDay=(ui.openDay===key2?null:key2);render();return;}
  if(a==='week'){ui.week=Number(v);render();return;}
  if(a==='editdays'){if(!full()){ui.lock=LOCKS.sched;render();return;}ui.editDays=true;render();return;}
- if(a==='savedays'){ui.editDays=false;save();ui.notice='Plan updated for your new days.';render();return;}
+ if(a==='savedays'){S.moves={};ui.editDays=false;save();ui.notice='Plan updated for your new days.';render();return;}
  if(a==='finish'){saveAllLifts();var key=ymd(new Date()),k=kindFor(new Date().getDay(),planWeek(),true),list=(ui.todayEx&&ui.todayEx.key===key)?ui.todayEx.list:[];S.done[key]={kind:k,ex:list};save();ui.pain={status:null,where:[],effort:null};go('checkin');return;}
  if(a==='gocheckin'){ui.pain={status:null,where:[],effort:null};go('checkin');return;}
  if(a==='checkform'){var lkx=checkLocked(v);if(lkx){ui.lock=LOCKS[lkx];render();return;}ui.fc={ex:v,view:'record',answers:[],last:null,angle:(EX[v].angles&&EX[v].angles[0])||'front',mode:'video'};poseFrames=null;ui.tab='form';render();window.scrollTo(0,0);return;}
@@ -1304,5 +1346,4 @@ bootAuth();
 render();
 })();
 </script>
-
 </body></html>
